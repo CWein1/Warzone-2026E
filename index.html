@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <title>WARZONE 2026: FREE FOR ALL</title>
+    <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; overflow: hidden; background: #87ceeb; font-family: 'Orbitron', sans-serif; }
+        
+        /* UI ELEMENTLƏRİ */
+        #radar { position: absolute; top: 20px; right: 20px; width: 180px; height: 180px; border: 3px solid rgba(255,255,255,0.5); border-radius: 50%; background: rgba(0,50,0,0.6); z-index: 100; overflow: hidden; }
+        .radar-dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: red; }
+        #player-dot { position: absolute; top: 50%; left: 50%; width: 8px; height: 8px; background: #0f0; border-radius: 50%; transform: translate(-50%,-50%); }
+
+        #stats { position: absolute; top: 20px; left: 20px; color: #fff; z-index: 100; background: rgba(0,0,0,0.5); padding: 15px; border-left: 5px solid #ffcc00; }
+        #ammo-ui { position: absolute; bottom: 30px; right: 30px; color: #ffcc00; font-size: 40px; font-family: 'Black Ops One'; z-index: 100; text-align: right; }
+        #hp-ui { position: absolute; bottom: 30px; left: 30px; width: 300px; height: 20px; background: #222; border: 2px solid #fff; z-index: 100; }
+        #hp-fill { width: 100%; height: 100%; background: #2ecc71; transition: 0.2s; }
+
+        /* MENYU */
+        #menu { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 2000; color: white; }
+        .w-btn { padding: 20px 50px; margin: 10px; font-size: 20px; cursor: pointer; background: #333; color: #fff; border: 2px solid #ffcc00; font-family: 'Orbitron'; }
+        .w-btn:hover { background: #ffcc00; color: #000; }
+
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; border: 2px solid #0f0; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 10; }
+        #start-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 5000; color: #ffcc00; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <div id="radar"><div id="player-dot"></div></div>
+    <div id="stats">KILLS: <span id="kVal">0</span> | ALIVE: <span id="aVal">25</span></div>
+    <div id="ammo-ui"><span id="ammoCurr">30</span> / <span id="ammoTotal">500</span></div>
+    <div id="hp-ui"><div id="hp-fill"></div></div>
+    <div id="crosshair"></div>
+
+    <div id="menu">
+        <h1 style="font-family: 'Black Ops One'; font-size: 50px;">PAUSED</h1>
+        <button class="w-btn" onclick="setWeapon('M4A1', 0x111111)">SELECT M4A1</button>
+        <button class="w-btn" onclick="setWeapon('AK47', 0x4e342e)">SELECT AK-47</button>
+        <button class="w-btn" onclick="resume()">RESUME GAME</button>
+    </div>
+
+    <div id="start-screen" onclick="start()">
+        <h1 style="font-size: 60px; font-family: 'Black Ops One';">WARZONE 2026</h1>
+        <p>FREE FOR ALL | REALISTIC BOTS | MENU SYSTEM</p>
+        <h2 style="background: #ffcc00; color: #000; padding: 10px; cursor: pointer;">KLİKLƏ VƏ BAŞLA</h2>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer, gun, muzzleFlash, enemies = [];
+        let canPlay = false, isReloading = false, playerHP = 100, kills = 0;
+        let ammo = 30, totalAmmo = 500, move = {f:0, b:0, l:0, r:0};
+        let yaw = 0, pitch = 0;
+
+        const shootSound = new Audio('https://www.soundjay.com/mechanical/gun-gunshot-01.mp3');
+        const reloadSound = new Audio('https://www.soundjay.com/mechanical/gun-cocking-01.mp3');
+
+        window.start = () => {
+            document.getElementById('start-screen').style.display = 'none';
+            resume();
+        };
+
+        window.resume = () => {
+            document.getElementById('menu').style.display = 'none';
+            document.body.requestPointerLock();
+            canPlay = true;
+        };
+
+        window.setWeapon = (type, color) => {
+            gun.children[0].material.color.setHex(color);
+            resume();
+        };
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87ceeb);
+            scene.fog = new THREE.Fog(0x87ceeb, 100, 1500);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 3000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            const sun = new THREE.DirectionalLight(0xffffff, 1);
+            sun.position.set(100, 500, 100);
+            scene.add(sun);
+
+            // XƏRİTƏ: Binalar və Çəmən
+            const floor = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshPhongMaterial({color: 0x3d5e3a}));
+            floor.rotation.x = -Math.PI/2;
+            scene.add(floor);
+
+            for(let i=0; i<60; i++) {
+                const h = 40 + Math.random()*60;
+                const b = new THREE.Mesh(new THREE.BoxGeometry(30, h, 30), new THREE.MeshPhongMaterial({color: Math.random() * 0xffffff}));
+                b.position.set(Math.random()*1600-800, h/2, Math.random()*1600-800);
+                scene.add(b);
+            }
+
+            createGun();
+            spawnRealisticEnemies(25);
+            animate();
+        }
+
+        function createGun() {
+            gun = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 1.2), new THREE.MeshPhongMaterial({color: 0x111111}));
+            const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.8), new THREE.MeshPhongMaterial({color: 0x000}));
+            barrel.rotation.x = Math.PI/2; barrel.position.z = -0.8;
+            
+            muzzleFlash = new THREE.Mesh(new THREE.SphereGeometry(0.15), new THREE.MeshBasicMaterial({color: 0xffcc00, transparent: true, opacity: 0}));
+            muzzleFlash.position.z = -1.3;
+            gun.add(body, barrel, muzzleFlash);
+            scene.add(gun);
+        }
+
+        function spawnRealisticEnemies(count) {
+            for(let i=0; i<count; i++) {
+                const bot = new THREE.Group();
+                const body = new THREE.Mesh(new THREE.BoxGeometry(2, 5, 1), new THREE.MeshPhongMaterial({color: 0x1a237e}));
+                const head = new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshPhongMaterial({color: 0xffdbac}));
+                head.position.y = 3.5;
+                const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 4, 0.5), new THREE.MeshPhongMaterial({color: 0x1a237e}));
+                arm.position.set(1.5, 1, 0);
+                bot.add(body, head, arm);
+                bot.position.set(Math.random()*1400-700, 2.5, Math.random()*1400-700);
+                bot.userData = { hp: 100, lastShot: 0 };
+                scene.add(bot); enemies.push(bot);
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if(e.code === 'KeyW') move.f = 1; if(e.code === 'KeyS') move.b = 1;
+            if(e.code === 'KeyA') move.l = 1; if(e.code === 'KeyD') move.r = 1;
+            if(e.code === 'KeyR' && !isReloading) reloadAction();
+            if(e.code === 'KeyQ' || e.code === 'Escape') {
+                canPlay = false;
+                document.getElementById('menu').style.display = 'flex';
+                document.exitPointerLock();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if(e.code === 'KeyW') move.f = 0; if(e.code === 'KeyS') move.b = 0;
+            if(e.code === 'KeyA') move.l = 0; if(e.code === 'KeyD') move.r = 0;
+        });
+
+        function reloadAction() {
+            if(totalAmmo <= 0) return;
+            isReloading = true;
+            reloadSound.play();
+            // Animasyon: Silah aşağı düşür
+            setTimeout(() => {
+                let needed = 30 - ammo;
+                let take = Math.min(totalAmmo, needed);
+                ammo += take; totalAmmo -= take;
+                isReloading = false;
+            }, 1000);
+        }
+
+        window.addEventListener('mousedown', (e) => {
+            if(e.button === 0 && canPlay && ammo > 0 && !isReloading) {
+                ammo--;
+                shootSound.currentTime = 0; shootSound.play();
+                muzzleFlash.material.opacity = 1;
+                setTimeout(() => muzzleFlash.material.opacity = 0, 50);
+
+                const ray = new THREE.Raycaster();
+                ray.setFromCamera(new THREE.Vector2(0,0), camera);
+                const hits = ray.intersectObjects(enemies, true);
+                if(hits.length > 0) {
+                    let target = hits[0].object.parent;
+                    target.userData.hp -= 50;
+                    if(target.userData.hp <= 0) {
+                        scene.remove(target);
+                        enemies = enemies.filter(ev => ev !== target);
+                        kills++;
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if(document.pointerLockElement && canPlay) {
+                yaw -= e.movementX * 0.002; pitch -= e.movementY * 0.002;
+                pitch = Math.max(-1.4, Math.min(1.4, pitch));
+                camera.rotation.set(pitch, yaw, 0, 'YXZ');
+            }
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(!canPlay) return;
+
+            // Hərəkət
+            const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+            const side = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+            if(move.f) camera.position.addScaledVector(dir.clone().setY(0), 1.0);
+            if(move.b) camera.position.addScaledVector(dir.clone().setY(0), -1.0);
+            if(move.l) camera.position.addScaledVector(side, 1.0);
+            if(move.r) camera.position.addScaledVector(side, -1.0);
+            camera.position.y = 12;
+
+            // Silah Animasiyası (Reload zamanı aşağı düşmə)
+            let weaponBob = isReloading ? -1.5 : Math.sin(Date.now() * 0.005) * 0.02;
+            const gunPos = new THREE.Vector3(0.5, -0.4 + weaponBob, -0.8);
+            gunPos.applyQuaternion(camera.quaternion);
+            gun.position.copy(camera.position).add(gunPos);
+            gun.quaternion.copy(camera.quaternion);
+
+            // Bot Məntiqi (Free-For-All)
+            const radarBox = document.getElementById('radar');
+            document.querySelectorAll('.radar-dot').forEach(d => d.remove());
+
+            enemies.forEach(bot => {
+                // Radar dot
+                const dot = document.createElement('div');
+                dot.className = 'radar-dot';
+                dot.style.left = (90 + (bot.position.x - camera.position.x)/10) + 'px';
+                dot.style.top = (90 + (bot.position.z - camera.position.z)/10) + 'px';
+                radarBox.appendChild(dot);
+
+                // Bot qərar verir: Oyunçunu vursun yoxsa başqa botu?
+                let target = camera.position;
+                let minDist = bot.position.distanceTo(camera.position);
+
+                enemies.forEach(otherBot => {
+                    if(otherBot === bot) return;
+                    let d = bot.position.distanceTo(otherBot.position);
+                    if(d < minDist) {
+                        minDist = d; target = otherBot.position;
+                    }
+                });
+
+                if(minDist < 400) {
+                    bot.lookAt(target.x, 2.5, target.z);
+                    if(minDist > 30) bot.translateZ(0.4);
+                    else if(target === camera.position) {
+                        playerHP -= 0.2;
+                        if(playerHP <= 0) location.reload();
+                    }
+                }
+            });
+
+            document.getElementById('ammoCurr').innerText = ammo;
+            document.getElementById('ammoTotal').innerText = totalAmmo;
+            document.getElementById('kVal').innerText = kills;
+            document.getElementById('aVal').innerText = enemies.length;
+            document.getElementById('hp-fill').style.width = playerHP + "%";
+
+            renderer.render(scene, camera);
+        }
+        init();
+    </script>
+</body>
+</html>
